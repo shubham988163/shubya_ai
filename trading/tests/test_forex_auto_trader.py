@@ -217,11 +217,14 @@ def test_forex_auto_trader_peak_session_hard_gate(mock_delta_client):
         assert "Outside peak London/NY overlap" in res["rejections"][0]
 
 
-def test_forex_auto_trader_sideways_and_order_flow_filters(mock_delta_client):
+def test_forex_auto_trader_sideways_and_order_flow_filters(mock_delta_client, tmp_path, monkeypatch):
     """Auto-trader must reject sideways chop setups and balanced order flow."""
+    from trading import forex_trader as ft
+    monkeypatch.setattr(ft, "CONFIG_FILE", tmp_path / "test_cfg.json")
     engine = ForexEngine(client=mock_delta_client)
     trader = ForexAutoTrader(client=mock_delta_client, engine=engine)
     trader.config["peak_session_only"] = False
+    trader.config["use_options"] = False
     trader.set_council_enabled(False)
 
     # 1. Sideways chop setup rejection (ADX < 20 / SIDEWAYS_CHOP)
@@ -387,6 +390,98 @@ def test_forex_structural_sl_not_pinched_and_24_7_defaults(tmp_path, monkeypatch
     assert trader.config["peak_session_only"] is False
     assert trader.config["min_rvol"] == 1.2
     assert trader.config["min_conviction"] == 8
+    assert trader.config["option_risk_usd"] == 5.0
+    assert trader.config["option_target_usd"] == 8.5
+
+
+def test_delta_options_selection_and_5usd_sl_sizing(mock_delta_client, tmp_path, monkeypatch):
+    """Delta options planner selects near-OTM >=6h expiry and sizes contracts for ~$5 SL & $7-10 TP."""
+    from datetime import datetime, timezone, timedelta
+    from trading.delta_options import select_delta_option_plan
+    from trading import forex_trader as ft
+    monkeypatch.setattr(ft, "CONFIG_FILE", tmp_path / "test_opt_cfg.json")
+
+    now_utc = datetime(2026, 11, 29, 10, 0, tzinfo=timezone.utc)
+    ddmmyy_exp = (now_utc + timedelta(days=1)).strftime("%d%m%y")
+    ddmmyy_soon = now_utc.strftime("%d%m%y")  # Only 2h left -> skipped!
+
+    sample_chain = [
+        {
+            "symbol": f"P-BTC-58000-{ddmmyy_soon}",
+            "underlying_asset_symbol": "BTC",
+            "contract_type": "put_options",
+            "strike_price": "58000",
+            "spot_price": "58600",
+            "mark_price": "80.0",
+            "volume": 5000.0,
+            "greeks": {"delta": "-0.35"},
+            "quotes": {"best_bid": "78.0", "best_ask": "82.0"},
+        },
+        {
+            "symbol": f"P-BTC-58000-{ddmmyy_exp}",
+            "underlying_asset_symbol": "BTC",
+            "contract_type": "put_options",
+            "strike_price": "58000",
+            "spot_price": "58600",
+            "mark_price": "400.0",
+            "volume": 1200.0,
+            "greeks": {"delta": "-0.36"},
+            "quotes": {"best_bid": "390.0", "best_ask": "410.0"},
+        },
+    ]
+
+    plan = select_delta_option_plan(
+        sample_chain, underlying="BTC", direction_side="SELL",
+        risk_usd=5.0, target_usd=8.5, option_style="otm_near",
+        account_equity=100.0, now_utc=now_utc,
+    )
+    assert plan is not None
+    assert plan["symbol"] == f"P-BTC-58000-{ddmmyy_exp}"
+    assert plan["side"] == "BUY"
+    assert plan["planned_risk_usd"] <= 5.5
+    assert 7.0 <= plan["planned_profit_usd"] <= 10.0
+    assert mock_delta_client.to_contracts(plan["symbol"], plan["size"]) == plan["contracts"]
+
+    # Wire into ForexAutoTrader: SELL signal on BTCUSD executes BUY P-BTC option!
+    mock_delta_client.get_option_tickers = MagicMock(return_value=sample_chain)
+    mock_delta_client.get_tickers = MagicMock(return_value={
+        "BTCUSD": {"mark_price": 58600.0},
+        plan["symbol"]: {"mark_price": 400.0},
+    })
+    engine = ForexEngine(client=mock_delta_client)
+    engine.scan_all = MagicMock(return_value=[{
+        "symbol": "BTCUSD", "side": "SELL", "price": 58600.0,
+        "stop_loss": 59200.0, "target1": 57400.0, "conviction": 9.0, "rvol": 1.5,
+        "adx": 35.0, "bb_width": 2.0, "buyer_ratio": 38.0,
+    }])
+    trader = ForexAutoTrader(client=mock_delta_client, engine=engine)
+    trader.set_council_enabled(False)
+    res = trader.run_pass()
+    assert len(res["executed_trades"]) == 1
+    assert res["executed_trades"][0]["symbol"] == f"P-BTC-58000-{ddmmyy_exp}"
+    assert res["executed_trades"][0]["strategy_id"] == "delta_options_pine_orb"
+
+    # Verify Trailing Stop & Breakeven Lock work on Delta Options (+1.0R BE lock, +1.5R trail, profitable exit)
+    opt_sym = f"P-BTC-58000-{ddmmyy_exp}"
+    # Entry = 400.0, SL = 260.0 (R = 140.0, size = 0.036 BTC -> $5.04 risk)
+    # 1. Option rises +1.0R to 545.0 -> SL locks to breakeven (400.0)
+    mock_delta_client.get_tickers = MagicMock(return_value={opt_sym: {"mark_price": 545.0}})
+    pos = mock_delta_client.get_positions()
+    assert len(pos) == 1
+    assert pos[0]["stop_loss"] == 400.0
+    assert "Breakeven locked" in pos[0].get("trailing_note", "")
+
+    # 2. Option rises +1.5R to 620.0 -> SL trails 1.0R behind (620 - 140 = 480.0)
+    mock_delta_client.get_tickers = MagicMock(return_value={opt_sym: {"mark_price": 620.0}})
+    pos = mock_delta_client.get_positions()
+    assert pos[0]["stop_loss"] == 480.0
+    assert "Trailing stop" in pos[0].get("trailing_note", "")
+
+    # 3. Option pulls back to 475.0 -> exits at trailing stop with positive profit!
+    mock_delta_client.get_tickers = MagicMock(return_value={opt_sym: {"mark_price": 475.0}})
+    assert len(mock_delta_client.get_positions()) == 0
+    closed = [p for p in mock_delta_client.get_all_positions() if p["status"] == "CLOSED"][-1]
+    assert closed["pnl"] > 0.0
 
 
 

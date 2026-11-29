@@ -21,6 +21,7 @@ from typing import Any
 
 from trading.config import LOGS_DIR, PROJECT_ROOT
 from trading.delta_exchange import DeltaClient, FOREX_WATCHLIST
+from trading.delta_options import extract_option_underlying, select_delta_option_plan
 from trading.forex_council import debate_forex_setup
 from trading.forex_engine import ForexEngine
 from trading.forex_reflection import auto_reflect_on_closed_trades
@@ -53,6 +54,11 @@ class ForexAutoTrader:
             "min_conviction": 8,
             "min_rvol": 1.2,
             "peak_session_only": False,
+            "use_options": True,
+            "option_underlyings": ["BTC", "ETH", "XAUT"],
+            "option_risk_usd": 5.0,
+            "option_target_usd": 8.5,
+            "option_style": "otm_near",
             "max_open_positions": 2,
             "starting_capital_usd": 100.0,
             "target_milestone_usd": 1000.0,
@@ -230,6 +236,10 @@ class ForexAutoTrader:
                 self._offpeak_logged = False
 
         active_symbols = {p["symbol"] for p in open_positions}
+        active_underlyings = {
+            extract_option_underlying(p["symbol"]) or str(p["symbol"]).replace("USD", "")
+            for p in open_positions
+        }
 
         # Re-entry cooldown: do not re-enter a symbol within 15 minutes of exit
         recent_exits = set()
@@ -277,8 +287,9 @@ class ForexAutoTrader:
                     status_result["rejections"].append(rej)
                     continue
 
-            # Filter: Deduplication (no duplicate position on the same pair)
-            if sym in active_symbols:
+            # Filter: Deduplication (no duplicate position on the same pair or option underlying)
+            und = sym.replace("USD", "")
+            if sym in active_symbols or und in active_underlyings:
                 continue
 
             # Filter: Cooldown (prevent churn on same breakout bar)
@@ -320,39 +331,71 @@ class ForexAutoTrader:
                 if per_unit_risk <= 0:
                     continue
 
-            # Dynamic Compounding Sizing: Risk exactly 2.5% of equity
-            raw_size = risk_budget / per_unit_risk
-            if price > 5000:       # BTCUSD style
-                size = max(0.001, round(raw_size, 4))
-            elif price > 500:      # ETHUSD style
-                size = max(0.01, round(raw_size, 3))
-            elif price > 10:       # SOLUSD, XAUTUSD style
-                size = max(0.05, round(raw_size, 2))
-            else:                  # XRPUSD, DOGEUSD style
-                size = max(1.0, round(raw_size, 1))
+            # Route BTC/ETH/XAUT setups into Delta India near-OTM Options ($5 SL / $8.50 TP) when enabled
+            exec_sym, exec_side, exec_price, exec_sl, exec_target = sym, side, price, sl, target
+            exec_strategy_id = "forex_orb_vwap_multi"
+            option_plan = None
+            opt_underlyings = {str(u).upper() for u in self.config.get("option_underlyings", ["BTC", "ETH", "XAUT"])}
+            if self.config.get("use_options", True) and und.upper() in opt_underlyings:
+                try:
+                    opt_tickers = self.client.get_option_tickers(und)
+                    option_plan = select_delta_option_plan(
+                        opt_tickers,
+                        underlying=und,
+                        direction_side=side,
+                        risk_usd=float(self.config.get("option_risk_usd", 5.0)),
+                        target_usd=float(self.config.get("option_target_usd", 8.5)),
+                        option_style=str(self.config.get("option_style", "otm_near")),
+                        account_equity=float(eq["current_equity"]),
+                    )
+                except Exception as exc:
+                    logger.debug(f"Delta option selection skipped for {sym}: {exc}")
+
+            if option_plan:
+                exec_sym = option_plan["symbol"]
+                exec_side = option_plan["side"]
+                exec_price = option_plan["entry_price"]
+                exec_sl = option_plan["stop_loss"]
+                exec_target = option_plan["target"]
+                size = option_plan["size"]
+                exec_strategy_id = "delta_options_pine_orb"
+            else:
+                # Dynamic Compounding Sizing for perpetual futures
+                raw_size = risk_budget / per_unit_risk
+                if price > 5000:       # BTCUSD style
+                    size = max(0.001, round(raw_size, 4))
+                elif price > 500:      # ETHUSD style
+                    size = max(0.01, round(raw_size, 3))
+                elif price > 10:       # SOLUSD, XAUTUSD style
+                    size = max(0.05, round(raw_size, 2))
+                else:                  # XRPUSD, DOGEUSD style
+                    size = max(1.0, round(raw_size, 1))
 
             # Execute trade
             trade_res = self.client.execute_trade(
-                symbol=sym,
-                side=side,
+                symbol=exec_sym,
+                side=exec_side,
                 size=size,
-                price=price,
-                stop_loss=sl,
-                target=target,
-                strategy_id="forex_orb_vwap_multi",
+                price=exec_price,
+                stop_loss=exec_sl,
+                target=exec_target,
+                strategy_id=exec_strategy_id,
                 conviction=conv,
             )
 
             if trade_res.get("ok"):
                 trade = trade_res.get("trade", {})
                 trade["executor"] = "4-Agent AI Council" if self.is_council_enabled else "Quant Strategy"
+                if option_plan:
+                    trade["option_plan"] = option_plan
                 if council_verdict:
                     trade["council_verdict"] = council_verdict.model_dump()
                 status_result["executed_trades"].append(trade)
-                active_symbols.add(sym)
+                active_symbols.add(exec_sym)
+                active_underlyings.add(und)
                 self._log(
-                    f"✓ [EXECUTED] {sym} {side} {size} @ ${price:,.2f} | "
-                    f"SL: ${sl:,.2f} | Tgt: ${target:,.2f} | Conviction: {conv}/10 | "
+                    f"✓ [EXECUTED] {exec_sym} {exec_side} {size} @ ${exec_price:,.2f} | "
+                    f"SL: ${exec_sl:,.2f} | Tgt: ${exec_target:,.2f} | Conviction: {conv}/10 | "
                     f"Executor: {trade['executor']}"
                 )
 

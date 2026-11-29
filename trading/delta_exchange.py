@@ -150,31 +150,53 @@ class DeltaClient:
 
     # --- Market Data ---
 
+    def get_option_tickers(self, underlying: str | None = None) -> list[dict[str, Any]]:
+        """Fetch live Call & Put option tickers from Delta Exchange."""
+        try:
+            resp = self.session.get(
+                f"{self.base_url}/v2/tickers?contract_types=call_options,put_options",
+                timeout=8,
+            )
+            if resp.status_code == 200:
+                items = resp.json().get("result", [])
+                if underlying:
+                    u = underlying.upper().replace("USD", "")
+                    items = [t for t in items if str(t.get("underlying_asset_symbol", "")).upper() == u]
+                return items
+        except Exception as e:
+            logger.error(f"Error fetching Delta option tickers: {e}")
+        return []
+
     def get_tickers(self, symbols: list[str] | None = None) -> dict[str, dict]:
         """Fetch real-time ticker data for specified symbols or default forex watchlist."""
         target = set(symbols or FOREX_WATCHLIST)
+        has_options = any(str(s).upper().startswith(("C-", "P-")) for s in target)
         out: dict[str, dict] = {}
+        endpoints = [f"{self.base_url}/v2/tickers"]
+        if has_options:
+            endpoints.append(f"{self.base_url}/v2/tickers?contract_types=call_options,put_options")
         try:
-            resp = self.session.get(f"{self.base_url}/v2/tickers", timeout=6)
-            if resp.status_code == 200:
-                raw_list = resp.json().get("result", [])
-                for t in raw_list:
-                    sym = t.get("symbol", "")
-                    if not target or sym in target:
-                        out[sym] = {
-                            "symbol": sym,
-                            "mark_price": float(t.get("mark_price") or t.get("close") or 0.0),
-                            "close": float(t.get("close") or 0.0),
-                            "open": float(t.get("open") or 0.0),
-                            "high": float(t.get("high") or 0.0),
-                            "low": float(t.get("low") or 0.0),
-                            "volume": float(t.get("volume") or 0.0),
-                            "turnover": float(t.get("turnover") or 0.0),
-                            "change_24h": round(
-                                ((float(t.get("close") or 0) - float(t.get("open") or 0)) / max(1e-5, float(t.get("open") or 1))) * 100,
-                                2
-                            ) if t.get("open") else 0.0,
-                        }
+            for ep in endpoints:
+                resp = self.session.get(ep, timeout=6)
+                if resp.status_code == 200:
+                    raw_list = resp.json().get("result", [])
+                    for t in raw_list:
+                        sym = t.get("symbol", "")
+                        if not target or sym in target:
+                            out[sym] = {
+                                "symbol": sym,
+                                "mark_price": float(t.get("mark_price") or t.get("close") or 0.0),
+                                "close": float(t.get("close") or 0.0),
+                                "open": float(t.get("open") or 0.0),
+                                "high": float(t.get("high") or 0.0),
+                                "low": float(t.get("low") or 0.0),
+                                "volume": float(t.get("volume") or 0.0),
+                                "turnover": float(t.get("turnover") or 0.0),
+                                "change_24h": round(
+                                    ((float(t.get("close") or 0) - float(t.get("open") or 0)) / max(1e-5, float(t.get("open") or 1))) * 100,
+                                    2
+                                ) if t.get("open") else 0.0,
+                            }
         except Exception as e:
             logger.error(f"Error fetching Delta tickers: {e}")
         return out
@@ -235,8 +257,13 @@ class DeltaClient:
             json.dump(positions, f, indent=2)
 
     def to_contracts(self, symbol: str, raw_size: float) -> int:
-        """Convert continuous asset units (e.g. BTC, ETH) into integer Delta Exchange contracts."""
-        spec = CONTRACT_SPECS.get(symbol.upper(), {})
+        """Convert continuous asset units (e.g. BTC, ETH) or option symbols into integer Delta contracts."""
+        sym_u = symbol.upper()
+        spec = CONTRACT_SPECS.get(sym_u, {})
+        if not spec and sym_u.startswith(("C-", "P-")):
+            parts = sym_u.split("-")
+            if len(parts) >= 2:
+                spec = CONTRACT_SPECS.get(f"{parts[1]}USD", {})
         cval = float(spec.get("contract_value", 1.0))
         return max(1, int(round(raw_size / cval)))
 

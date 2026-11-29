@@ -2064,6 +2064,24 @@ def serve_get(path: str, query: dict) -> tuple[int, str, bytes] | None:
         params = engine.get_symbol_parameters(sym)
         return (200, "application/json", json.dumps(params).encode("utf-8"))
 
+    if path == "/api/forex/options_chain":
+        from trading.delta_options import select_delta_option_plan
+        client = DeltaClient()
+        und = (query.get("underlying", ["BTC"])[0] or "BTC").upper().replace("USD", "")
+        risk_usd = float(query.get("risk_usd", ["5.0"])[0])
+        target_usd = float(query.get("target_usd", ["8.5"])[0])
+        tickers = client.get_option_tickers(und)
+        call_plan = select_delta_option_plan(tickers, und, "BUY", risk_usd=risk_usd, target_usd=target_usd)
+        put_plan = select_delta_option_plan(tickers, und, "SELL", risk_usd=risk_usd, target_usd=target_usd)
+        return (200, "application/json", json.dumps({
+            "ok": True,
+            "underlying": und,
+            "risk_usd": risk_usd,
+            "target_usd": target_usd,
+            "call_plan": call_plan,
+            "put_plan": put_plan,
+        }).encode("utf-8"))
+
     return None
 
 
