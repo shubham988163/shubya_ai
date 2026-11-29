@@ -51,6 +51,8 @@ class ForexAutoTrader:
             "enabled": True,
             "use_council": True,
             "min_conviction": 8,
+            "min_rvol": 1.2,
+            "peak_session_only": False,
             "max_open_positions": 2,
             "starting_capital_usd": 100.0,
             "target_milestone_usd": 1000.0,
@@ -207,12 +209,12 @@ class ForexAutoTrader:
             status_result["state"] = "no_setups"
             return status_result
 
-        min_conviction = float(self.config.get("min_conviction", 8.5))
-        min_rvol = float(self.config.get("min_rvol", 2.0))
+        min_conviction = float(self.config.get("min_conviction", 8.0))
+        min_rvol = float(self.config.get("min_rvol", 1.2))
         risk_budget = eq["dynamic_risk_usd"]
 
-        # Peak session liquidity filter: London & New York overlap (12:00-17:00 UTC / 17:30-22:30 IST)
-        if self.config.get("peak_session_only", True):
+        # Optional peak session liquidity filter (off by default so 24/7 volatility executes across all sessions)
+        if self.config.get("peak_session_only", False):
             from datetime import timezone
             utc_hour = datetime.now(timezone.utc).hour
             utc_hours = self.config.get("peak_session_utc_hours", [12, 17])
@@ -251,8 +253,9 @@ class ForexAutoTrader:
                 status_result["rejections"].append(f"{sym}: Conviction {conv}/10 < required {min_conviction}/10.")
                 continue
 
-            # Filter 2: Institutional volume surge (RVOL >= 1.8x - 2.0x)
-            if "rvol" in s and rvol < min_rvol:
+            # Filter 2: Volume expansion or strong trend volatility breakout (ADX >= 25 & BB_Width >= 1.2%)
+            has_volatility = float(s.get("adx") or 0) >= 25.0 and float(s.get("bb_width") or 0) >= 1.2
+            if "rvol" in s and rvol < min_rvol and not has_volatility:
                 status_result["rejections"].append(f"{sym}: RVOL {rvol:.2f}x < required {min_rvol}x threshold.")
                 continue
 

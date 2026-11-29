@@ -135,6 +135,75 @@ def sma_htf(df: pd.DataFrame, rule: str = "30min", period: int = 200) -> float |
     return float(val) if pd.notna(val) else None
 
 
+def ema_followthrough_confirmation(
+    df: pd.DataFrame,
+    side: str,
+    ema_fast: int = 20,
+    ema_slow: int = 50,
+    lookback: int = 8,
+) -> tuple[bool, str]:
+    """Confirm 20/50 EMA trend/crossover + prior setup candle + follow-through close beyond its extreme.
+
+    BUY/CALL: 20 EMA > 50 EMA, a recent bullish setup candle (Close > Open) formed while aligned,
+    and the latest bullish candle closes strictly above that setup candle's High.
+    SELL/PUT: Bearish mirror (20 EMA < 50 EMA, prior bearish candle Low broken on close).
+    """
+    if df is None or len(df) < max(ema_slow, 25):
+        return False, "insufficient bars for 5m 20/50 EMA confirmation"
+
+    closes = df["Close"].astype(float)
+    ef = ema(closes, ema_fast)
+    es = ema(closes, ema_slow)
+
+    is_buy = str(side).upper() in ("BUY", "LONG", "CALL")
+    last_row = df.iloc[-1]
+    o_last = float(last_row["Open"])
+    c_last = float(last_row["Close"])
+    ef_last = float(ef.iloc[-1])
+    es_last = float(es.iloc[-1])
+
+    if is_buy:
+        if ef_last <= es_last:
+            return False, "5m 20 EMA is not above 50 EMA"
+        if c_last <= o_last:
+            return False, "latest 5m candle is not bullish"
+    else:
+        if ef_last >= es_last:
+            return False, "5m 20 EMA is not below 50 EMA"
+        if c_last >= o_last:
+            return False, "latest 5m candle is not bearish"
+
+    start_idx = max(0, len(df) - 1 - lookback)
+    # If 20/50 EMA crossed inside the lookback window, only consider setup candles from the cross onward
+    for idx in range(len(df) - 2, max(start_idx, 1) - 1, -1):
+        crossed_bull = is_buy and float(ef.iloc[idx - 1]) <= float(es.iloc[idx - 1]) and float(ef.iloc[idx]) > float(es.iloc[idx])
+        crossed_bear = (not is_buy) and float(ef.iloc[idx - 1]) >= float(es.iloc[idx - 1]) and float(ef.iloc[idx]) < float(es.iloc[idx])
+        if crossed_bull or crossed_bear:
+            start_idx = idx
+            break
+
+    prior = df.iloc[start_idx:-1]
+    prior_ef = ef.iloc[start_idx:-1]
+    prior_es = es.iloc[start_idx:-1]
+
+    if is_buy:
+        aligned = prior[(prior["Close"].astype(float) > prior["Open"].astype(float)) & (prior_ef > prior_es)]
+        if aligned.empty:
+            return False, "no prior bullish 5m setup candle with 20 > 50 EMA"
+        trig_high = float(aligned["High"].iloc[-1])
+        if c_last > trig_high:
+            return True, f"5m bullish follow-through closed ({c_last:.2f}) above setup candle high ({trig_high:.2f})"
+        return False, f"waiting for 5m bullish close above setup candle high ({trig_high:.2f})"
+
+    aligned = prior[(prior["Close"].astype(float) < prior["Open"].astype(float)) & (prior_ef < prior_es)]
+    if aligned.empty:
+        return False, "no prior bearish 5m setup candle with 20 < 50 EMA"
+    trig_low = float(aligned["Low"].iloc[-1])
+    if c_last < trig_low:
+        return True, f"5m bearish follow-through closed ({c_last:.2f}) below setup candle low ({trig_low:.2f})"
+    return False, f"waiting for 5m bearish close below setup candle low ({trig_low:.2f})"
+
+
 def after_opening_range(day_df: pd.DataFrame) -> pd.DataFrame:
     end = _hhmm(C.OPENING_RANGE_END)
     return day_df[day_df.index.time >= end]

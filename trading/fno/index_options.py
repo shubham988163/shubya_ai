@@ -159,6 +159,11 @@ def analyse(df: pd.DataFrame, now: datetime, market: MarketContext,
             plan.rejections.append("15m OR candle closed green — Pine OR bias blocks a short")
         if sma200_30m is not None and spot > sma200_30m:
             plan.rejections.append(f"spot {spot:.1f} is above 30m 200 SMA ({sma200_30m:.1f}) — Pine filter blocks short")
+        ok_5m, msg_5m = ind.ema_followthrough_confirmation(bars, "SELL", ema_fast=C.EMA_FAST, ema_slow=C.EMA_SLOW, lookback=8)
+        if not ok_5m:
+            plan.rejections.append(f"5m EMA follow-through filter: {msg_5m}")
+        else:
+            plan.reasons.append(msg_5m)
 
         stop_base = (float(touched["High"].max()) if retested
                      else float(after["High"].iloc[0]) if len(after) else or_high)
@@ -246,6 +251,11 @@ def analyse(df: pd.DataFrame, now: datetime, market: MarketContext,
         plan.rejections.append("15m OR candle closed red — Pine OR bias blocks a long")
     if sma200_30m is not None and spot < sma200_30m:
         plan.rejections.append(f"spot {spot:.1f} is below 30m 200 SMA ({sma200_30m:.1f}) — Pine filter blocks long")
+    ok_5m, msg_5m = ind.ema_followthrough_confirmation(bars, "BUY", ema_fast=C.EMA_FAST, ema_slow=C.EMA_SLOW, lookback=8)
+    if not ok_5m:
+        plan.rejections.append(f"5m EMA follow-through filter: {msg_5m}")
+    else:
+        plan.reasons.append(msg_5m)
 
     # Levels, on the same rules the stock setups use.
     stop_base = (float(touched["Low"].min()) if retested

@@ -286,6 +286,7 @@ def test_forex_pine_orb_20_50_ema_and_30m_sma200_gates(monkeypatch):
     from trading import forex_engine as fe
 
     fe._FOREX_30M_CACHE.clear()
+    fe._FOREX_5M_CACHE.clear()
     fe._FOREX_DAILY_CACHE.clear()
     monkeypatch.setattr(fe, "fetch_forex_daily_mas", lambda sym: {})
 
@@ -349,11 +350,43 @@ def test_forex_pine_orb_20_50_ema_and_30m_sma200_gates(monkeypatch):
 
     # Now restore 30m 200 SMA below price, but flip the 13:00 UTC OR candle RED -> Pine OR bias must veto Long
     fe._FOREX_30M_CACHE.clear()
+    fe._FOREX_5M_CACHE.clear()
     df15_red_or = df15.copy()
     df15_red_or.iloc[or_idx, df15_red_or.columns.get_loc("Open")] = 69910.0
     df15_red_or.iloc[or_idx, df15_red_or.columns.get_loc("Close")] = 69790.0
     client.get_candles.side_effect = lambda sym, resolution="15", bars=120: df30_ok if resolution == "30" else df15_red_or
     assert engine.evaluate_symbol("BTCUSD") is None
+
+    # 5m follow-through filter: if 5m candle does NOT close above prior bullish setup candle high -> veto
+    fe._FOREX_30M_CACHE.clear()
+    fe._FOREX_5M_CACHE.clear()
+    df5_unconfirmed = df15.copy()
+    df5_unconfirmed.iloc[-1, df5_unconfirmed.columns.get_loc("Close")] = float(df5_unconfirmed.iloc[-2]["High"]) - 5.0
+    client.get_candles.side_effect = lambda sym, resolution="15", bars=120: (
+        df30_ok if resolution == "30" else (df5_unconfirmed if resolution == "5" else df15)
+    )
+    assert engine.evaluate_symbol("BTCUSD") is None
+
+
+def test_forex_structural_sl_not_pinched_and_24_7_defaults(tmp_path, monkeypatch):
+    """SL must span full OR/ATR cushion (>=0.5%) and default config runs 24/7 with RVOL >= 1.2."""
+    from trading.forex_engine import _structural_sl_and_targets
+    from trading import forex_trader as ft
+
+    # SELL breakdown at 549.94 with range_high=553.50 and tight ATR=1.10 must NOT pinch to 0.30%
+    sl, risk, t1, t2 = _structural_sl_and_targets(
+        price=549.94, side="SELL", range_low=549.0, range_high=553.50,
+        atr=1.10, symbol="BNBUSD", decimals=2,
+    )
+    assert sl >= 553.50
+    assert (sl - 549.94) / 549.94 >= 0.005
+    assert t1 < 549.94 and t2 < t1
+
+    monkeypatch.setattr(ft, "CONFIG_FILE", tmp_path / "nonexistent_forex_config.json")
+    trader = ForexAutoTrader()
+    assert trader.config["peak_session_only"] is False
+    assert trader.config["min_rvol"] == 1.2
+    assert trader.config["min_conviction"] == 8
 
 
 

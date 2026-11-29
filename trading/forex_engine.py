@@ -21,12 +21,15 @@ import numpy as np
 import pandas as pd
 
 from trading.delta_exchange import DeltaClient, FOREX_WATCHLIST
+from trading.fno.indicators import ema_followthrough_confirmation
 
 logger = logging.getLogger("trading.forex_engine")
 
 _FOREX_DAILY_CACHE: dict[str, tuple[float, dict[str, float]]] = {}
 _FOREX_30M_CACHE: dict[str, tuple[float, float | None]] = {}
+_FOREX_5M_CACHE: dict[str, tuple[float, pd.DataFrame | None]] = {}
 _CACHE_TTL = 300.0  # 5 minutes
+_5M_CACHE_TTL = 45.0  # 45 seconds for 5m candle confirmation
 _SESSION_HOURS_UTC = (0, 8, 13)  # 00:00 UTC Daily, 08:00 UTC London, 13:00 UTC New York
 
 _YF_FOREX_MAP = {
@@ -97,6 +100,28 @@ def fetch_forex_30m_sma200(client: DeltaClient, symbol: str) -> float | None:
 
     _FOREX_30M_CACHE[symbol] = (now_ts, sma200_30m)
     return sma200_30m
+
+
+def verify_5m_ema_followthrough(client: DeltaClient, symbol: str, side: str) -> tuple[bool, str]:
+    """Fetch 5m candles and enforce 20/50 EMA alignment + setup candle + follow-through close."""
+    now_ts = time.time()
+    df5: pd.DataFrame | None = None
+    if symbol in _FOREX_5M_CACHE:
+        cached_ts, cached_df = _FOREX_5M_CACHE[symbol]
+        if now_ts - cached_ts < _5M_CACHE_TTL:
+            df5 = cached_df
+
+    if df5 is None:
+        try:
+            df5 = client.get_candles(symbol, resolution="5", bars=90)
+        except Exception as exc:
+            logger.debug(f"Could not fetch 5m candles for {symbol}: {exc}")
+            df5 = None
+        _FOREX_5M_CACHE[symbol] = (now_ts, df5)
+
+    if df5 is None:
+        return True, "5m feed unavailable"
+    return ema_followthrough_confirmation(df5, side=side, ema_fast=20, ema_slow=50, lookback=8)
 
 
 def extract_session_orb(
@@ -207,6 +232,34 @@ def calculate_indicators(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _structural_sl_and_targets(
+    price: float,
+    side: str,
+    range_low: float,
+    range_high: float,
+    atr: float,
+    symbol: str,
+    decimals: int,
+) -> tuple[float, float, float, float]:
+    """Compute structural OR/ATR stop-loss (>= max(1.5*ATR, 0.5%)) and 1:2 / 1:3 RR targets."""
+    atr_mult = 2.5 if symbol == "XAUTUSD" else 1.5
+    min_dist = max(atr_mult * atr, price * 0.005)
+    max_dist = max(4.0 * atr, price * 0.03)
+    if side == "BUY":
+        raw_sl = (price - min_dist) if symbol == "XAUTUSD" else min(range_low, price - min_dist)
+        if (price - raw_sl) > max_dist:
+            raw_sl = price - max_dist
+        sl = round(raw_sl, decimals)
+        risk = max(price * 0.005, price - sl)
+        return sl, risk, round(price + 2.0 * risk, decimals), round(price + 3.0 * risk, decimals)
+    raw_sl = (price + min_dist) if symbol == "XAUTUSD" else max(range_high, price + min_dist)
+    if (raw_sl - price) > max_dist:
+        raw_sl = price + max_dist
+    sl = round(raw_sl, decimals)
+    risk = max(price * 0.005, sl - price)
+    return sl, risk, round(price - 2.0 * risk, decimals), round(price - 3.0 * risk, decimals)
+
+
 class ForexEngine:
     """Analyzes Forex/Crypto assets using Pine Script ORB + 20/50 EMA + 30m 200 SMA + 365 Wall."""
 
@@ -232,7 +285,9 @@ class ForexEngine:
         vwap = float(last["VWAP"])
         atr = float(last["ATR"])
         rsi = float(last["RSI"])
-        rvol = float(last["RVOL"])
+        # Avoid zeroed RVOL when the latest 15m bar just opened (take max of current & prior closed bar)
+        prev_rvol = float(df.iloc[-2]["RVOL"]) if len(df) >= 2 else float(last["RVOL"])
+        rvol = max(float(last["RVOL"]), prev_rvol)
 
         daily_mas = fetch_forex_daily_mas(symbol)
         d50 = daily_mas.get("d50")
@@ -332,6 +387,19 @@ class ForexEngine:
             is_breakout_short = False
             trend_down = False
 
+        # 5b. 5-Minute 20/50 EMA Setup + Confirmation Candle Close Filter
+        msg_5m = ""
+        if is_breakout_long:
+            ok_5m, msg_5m = verify_5m_ema_followthrough(self.client, symbol, "BUY")
+            if not ok_5m:
+                logger.info(f"[{symbol}] Long Breakout VETOED by 5m confirmation filter: {msg_5m}")
+                is_breakout_long = False
+        elif is_breakout_short:
+            ok_5m, msg_5m = verify_5m_ema_followthrough(self.client, symbol, "SELL")
+            if not ok_5m:
+                logger.info(f"[{symbol}] Short Breakdown VETOED by 5m confirmation filter: {msg_5m}")
+                is_breakout_short = False
+
         decimals = 2 if price > 500 else (3 if price > 10 else 4)
 
         # 6. Scoring & Confluence
@@ -356,9 +424,13 @@ class ForexEngine:
         if is_breakout_long:
             score += 20
             reasons.append(f"Pine ORB Breakout above Session High (${range_high:,.{decimals}f}) with Green OR Bias")
+            if msg_5m:
+                reasons.append(f"5m Confirmation: {msg_5m}")
         elif is_breakout_short:
             score += 20
             reasons.append(f"Pine ORB Breakdown below Session Low (${range_low:,.{decimals}f}) with Red OR Bias")
+            if msg_5m:
+                reasons.append(f"5m Confirmation: {msg_5m}")
 
         if rvol >= 2.0:
             score += 20
@@ -378,29 +450,16 @@ class ForexEngine:
             reasons.append(f"RSI in bearish momentum zone ({rsi:.1f})")
 
         # 7. Action, Stop Loss & Pine 1:2 RR Targets (requires actual ORB breakout)
-        atr_mult = 2.5 if symbol == "XAUTUSD" else 1.5
         if is_breakout_long:
             side = "BUY"
-            if symbol == "XAUTUSD":
-                raw_sl = price - atr_mult * atr
-            else:
-                raw_sl = max(range_low, price - atr_mult * atr)
-                raw_sl = min(raw_sl, price - max(0.5 * atr, price * 0.003))
-            stop_loss = round(raw_sl, decimals)
-            risk = max(price * 0.003, price - stop_loss)
-            target1 = round(price + 2.0 * risk, decimals)
-            target2 = round(price + 3.0 * risk, decimals)
+            stop_loss, risk, target1, target2 = _structural_sl_and_targets(
+                price, "BUY", range_low, range_high, atr, symbol, decimals
+            )
         elif is_breakout_short:
             side = "SELL"
-            if symbol == "XAUTUSD":
-                raw_sl = price + atr_mult * atr
-            else:
-                raw_sl = min(range_high, price + atr_mult * atr)
-                raw_sl = max(raw_sl, price + max(0.5 * atr, price * 0.003))
-            stop_loss = round(raw_sl, decimals)
-            risk = max(price * 0.003, stop_loss - price)
-            target1 = round(price - 2.0 * risk, decimals)
-            target2 = round(price - 3.0 * risk, decimals)
+            stop_loss, risk, target1, target2 = _structural_sl_and_targets(
+                price, "SELL", range_low, range_high, atr, symbol, decimals
+            )
         else:
             return None
 
@@ -490,30 +549,26 @@ class ForexEngine:
         in_range = range_low <= price <= range_high
 
         decimals = 2 if price > 500 else (3 if price > 10 else 4)
-        atr_mult = 2.5 if symbol == "XAUTUSD" else 1.5
 
         if is_breakout_long:
             action = "BUY BREAKOUT"
             action_badge = "bull"
-            sl = round(price - atr_mult * atr if symbol == "XAUTUSD" else max(range_low, price - atr_mult * atr), decimals)
-            risk = max(price * 0.003, price - sl)
-            target1 = round(price + 2.0 * risk, decimals)
-            target2 = round(price + 3.0 * risk, decimals)
+            sl, risk, target1, target2 = _structural_sl_and_targets(
+                price, "BUY", range_low, range_high, atr, symbol, decimals
+            )
         elif is_breakout_short:
             action = "SELL BREAKDOWN"
             action_badge = "bear"
-            sl = round(price + atr_mult * atr if symbol == "XAUTUSD" else min(range_high, price + atr_mult * atr), decimals)
-            risk = max(price * 0.003, sl - price)
-            target1 = round(price - 2.0 * risk, decimals)
-            target2 = round(price - 3.0 * risk, decimals)
+            sl, risk, target1, target2 = _structural_sl_and_targets(
+                price, "SELL", range_low, range_high, atr, symbol, decimals
+            )
         else:
             action = "HOLD / IN-RANGE CONSOLIDATION"
             action_badge = "ok"
-            base_sl = price - atr_mult * atr if ema20 > ema50 else price + atr_mult * atr
-            sl = round(base_sl if symbol == "XAUTUSD" else (range_low if ema20 > ema50 else range_high), decimals)
-            risk = max(price * 0.003, abs(price - sl))
-            target1 = round(price + 2.0 * risk if ema20 > ema50 else price - 2.0 * risk, decimals)
-            target2 = round(price + 3.0 * risk if ema20 > ema50 else price - 3.0 * risk, decimals)
+            plan_side = "BUY" if ema20 > ema50 else "SELL"
+            sl, risk, target1, target2 = _structural_sl_and_targets(
+                price, plan_side, range_low, range_high, atr, symbol, decimals
+            )
 
         score = 50
         reasons = []

@@ -41,7 +41,7 @@ def test_extract_underlying_formats():
 
 def test_reject_duplicate_active_positions(temp_ledger):
     """Router must reject opening a second trade on the same underlying or option contract."""
-    router = ExecutionRouter(mode="paper", ledger=temp_ledger)
+    router = ExecutionRouter(mode="paper", ledger=temp_ledger, get_ltp=lambda _s: 100.0)
 
     first_sig = {
         "symbol": "NSE:NIFTY26NOV24500CE",
@@ -209,7 +209,7 @@ def test_index_options_execution_and_guards(temp_ledger, monkeypatch):
     from trading.fno.options import OptionPlan, OptionQuote
     from trading.fno.models import IST, Provenance
 
-    router = ExecutionRouter(mode="paper", ledger=temp_ledger)
+    router = ExecutionRouter(mode="paper", ledger=temp_ledger, get_ltp=lambda _s: 120.0)
     from datetime import datetime
     now_dt = datetime.now()
     prov = Provenance("nse-public", "NIFTY", "snapshot", now_dt, now_dt)
@@ -298,7 +298,7 @@ def test_index_options_execution_and_guards(temp_ledger, monkeypatch):
 
 def test_max_option_risk_and_position_caps(temp_ledger):
     """Router must strictly enforce MAX_OPTION_POSITION_VALUE (20k) and MAX_OPTION_RISK_PER_TRADE (500 INR)."""
-    router = ExecutionRouter(mode="paper", ledger=temp_ledger)
+    router = ExecutionRouter(mode="paper", ledger=temp_ledger, get_ltp=lambda _s: 100.0)
 
     # 1. Oversized position (e.g. 400 premium x 65 lot = 26,000 INR > 20k cap) must be REJECTED
     oversized_sig = {
@@ -539,6 +539,33 @@ def test_weekly_symbol_normalization_and_fill_mismatch_guard(temp_ledger):
     assert router.execute(sig) is None
     assert "fill_price_mismatch" in (router.last_rejection or "")
     assert len(temp_ledger.trades_for_date()) == 0
+
+
+def test_5m_ema_followthrough_confirmation():
+    """5m 20/50 EMA confirmation requires a follow-through candle closing beyond prior setup candle extreme."""
+    import numpy as np
+    import pandas as pd
+    from trading.fno.indicators import ema_followthrough_confirmation
+
+    idx = pd.date_range("2026-11-27 09:15", periods=70, freq="5min")
+    base = np.linspace(25500.0, 25800.0, 70)
+    df = pd.DataFrame({
+        "Open": base - 5.0,
+        "High": base + 12.0,
+        "Low": base - 10.0,
+        "Close": base + 8.0,
+        "Volume": np.full(70, 1000.0),
+    }, index=idx)
+
+    ok, _ = ema_followthrough_confirmation(df, "BUY")
+    assert ok is True
+
+    # If the final candle fails to close above the prior bullish candle's High -> must reject
+    df_wait = df.copy()
+    df_wait.iloc[-1, df_wait.columns.get_loc("Close")] = float(df_wait.iloc[-2]["High"]) - 2.0
+    ok_wait, reason = ema_followthrough_confirmation(df_wait, "BUY")
+    assert ok_wait is False
+    assert "waiting for 5m bullish close" in reason
 
 
 
