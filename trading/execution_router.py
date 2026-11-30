@@ -24,6 +24,7 @@ from trading.config import (
     REENTRY_COOLDOWN_MINUTES,
     LOSS_COOLDOWN_MINUTES,
     MAX_LOSSES_PER_SYMBOL_DAY,
+    MAX_TRADES_PER_SYMBOL_DAY,
     SLIPPAGE_PCT,
     CHARGES_PCT_ROUND_TRIP,
     MAX_COST_RISK_RATIO,
@@ -271,6 +272,11 @@ class ExecutionRouter:
                     return (f"reentry_cooldown_active ({candidate_und} trade #{last_ct.get('id')} "
                             f"closed {int(elapsed/60)}m ago with P&L ₹{last_pnl:.2f}; "
                             f"{cooldown_type} active, wait {rem_min}m)")
+
+            # 3. Hard same-day repeat/copy trade lockout (max 1 trade per underlying/contract per day)
+            if MAX_TRADES_PER_SYMBOL_DAY > 0 and len(symbol_closed) >= MAX_TRADES_PER_SYMBOL_DAY and not signal.get("override_cooldown"):
+                return (f"max_symbol_trades_reached ({candidate_und} already completed "
+                        f"{len(symbol_closed)} trade(s) today; no repeat/copy trades allowed)")
 
         if len(open_positions) >= MAX_OPEN_POSITIONS:
             return f"max_open_positions ({len(open_positions)}/{MAX_OPEN_POSITIONS})"

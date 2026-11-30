@@ -401,9 +401,9 @@ def test_delta_options_selection_and_5usd_sl_sizing(mock_delta_client, tmp_path,
     from trading import forex_trader as ft
     monkeypatch.setattr(ft, "CONFIG_FILE", tmp_path / "test_opt_cfg.json")
 
-    now_utc = datetime(2026, 11, 29, 10, 0, tzinfo=timezone.utc)
-    ddmmyy_exp = (now_utc + timedelta(days=1)).strftime("%d%m%y")
-    ddmmyy_soon = now_utc.strftime("%d%m%y")  # Only 2h left -> skipped!
+    now_utc = datetime.now(timezone.utc).replace(hour=10, minute=0, second=0, microsecond=0)
+    ddmmyy_exp = (now_utc + timedelta(days=2)).strftime("%d%m%y")
+    ddmmyy_soon = datetime.now(timezone.utc).strftime("%d%m%y")  # <6h or expired -> skipped!
 
     sample_chain = [
         {

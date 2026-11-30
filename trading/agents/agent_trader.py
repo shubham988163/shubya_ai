@@ -76,6 +76,7 @@ from trading.config import (
     REENTRY_COOLDOWN_MINUTES,
     LOSS_COOLDOWN_MINUTES,
     MAX_LOSSES_PER_SYMBOL_DAY,
+    MAX_TRADES_PER_SYMBOL_DAY,
     RISK_PER_TRADE,
     SCAN_UNIVERSE,
     SQUAREOFF_TIME,
@@ -962,6 +963,11 @@ def _run_scanner_pass(
                 if (extract_underlying(c.get("symbol", "")) == cand_und or c.get("symbol") == sym) and c.get("exit_ts")
             ]
             if matching_closed:
+                # 0. Strict same-day repeat/copy trade block (1 trade per underlying/contract per day)
+                if MAX_TRADES_PER_SYMBOL_DAY > 0 and len(matching_closed) >= MAX_TRADES_PER_SYMBOL_DAY:
+                    print(f"    SKIPPED: {cand_und} already traded {len(matching_closed)} time(s) today — no copy/repeat trades")
+                    continue
+
                 # 1. Stop-out churn lockout
                 loss_count = sum(1 for c in matching_closed if (c.get("pnl") or 0) < 0)
                 if loss_count >= MAX_LOSSES_PER_SYMBOL_DAY:
@@ -1159,6 +1165,10 @@ def _evaluate_and_execute_index_plan(
             if (extract_underlying(c.get("symbol", "")) == cand_und or c.get("symbol") == sym) and c.get("exit_ts")
         ]
         if matching_closed:
+            if MAX_TRADES_PER_SYMBOL_DAY > 0 and len(matching_closed) >= MAX_TRADES_PER_SYMBOL_DAY:
+                print(f"    SKIPPED: {cand_und} already traded {len(matching_closed)} time(s) today — no copy/repeat trades")
+                return None
+
             loss_count = sum(1 for c in matching_closed if (c.get("pnl") or 0) < 0)
             if loss_count >= MAX_LOSSES_PER_SYMBOL_DAY:
                 print(f"    SKIPPED: {cand_und} reached {MAX_LOSSES_PER_SYMBOL_DAY} stop-outs today (locked out to prevent chop)")

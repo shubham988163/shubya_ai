@@ -117,7 +117,11 @@ def test_reject_duplicate_active_positions(temp_ledger):
 
 def test_reentry_cooldown_rejection(temp_ledger):
     """Router must enforce cooldown window after a trade closes on a symbol."""
-    router = ExecutionRouter(mode="paper", ledger=temp_ledger)
+    router = ExecutionRouter(
+        mode="paper",
+        ledger=temp_ledger,
+        get_ltp=lambda s: 2000.0 if s == "TCS" else 100.0,
+    )
 
     trade_sig = {
         "symbol": "TCS",
@@ -566,6 +570,57 @@ def test_5m_ema_followthrough_confirmation():
     ok_wait, reason = ema_followthrough_confirmation(df_wait, "BUY")
     assert ok_wait is False
     assert "waiting for 5m bullish close" in reason
+
+
+def test_no_repeat_copy_trade_same_day(temp_ledger):
+    """Once an underlying completes 1 trade today (even a win), repeat/copy trades must be blocked all day."""
+    router = ExecutionRouter(mode="paper", ledger=temp_ledger, get_ltp=lambda _s: 110.0)
+    sig1 = {
+        "symbol": "NSE:NIFTY26D0125850CE",
+        "underlying": "NIFTY",
+        "side": "BUY",
+        "qty": 65,
+        "price": 110.0,
+        "stop_loss": 103.0,
+        "target": 124.0,
+        "is_option": True,
+        "strategy_id": "index_orb_option",
+        "ts": time.time() - 7200,
+    }
+    tid = router.execute(sig1)
+    assert tid is not None
+    # Close Trade #1 with profit (+296) and backdate exit_ts 90 minutes (> cooldown)
+    temp_ledger.record_exit(tid, exit_price=115.85, charges=63.0)
+    import sqlite3
+    conn = sqlite3.connect(temp_ledger.db_path)
+    try:
+        conn.execute("UPDATE trades SET exit_ts = ? WHERE id = ?", (time.time() - 5400, tid))
+        conn.commit()
+    finally:
+        conn.close()
+
+    # Even 90 minutes later (past cooldown), a repeat/copy trade on NIFTY must be BLOCKED
+    sig_copy = dict(sig1, ts=time.time())
+    err = router.risk_check(sig_copy)
+    assert err is not None
+    assert "max_symbol_trades_reached" in err
+    assert router.execute(sig_copy) is None
+
+    # A different underlying (BANKNIFTY) is still allowed
+    sig_bn = {
+        "symbol": "NSE:BANKNIFTY26DEC55000CE",
+        "underlying": "BANKNIFTY",
+        "side": "BUY",
+        "qty": 30,
+        "price": 110.0,
+        "stop_loss": 98.0,
+        "target": 140.0,
+        "is_option": True,
+        "strategy_id": "index_orb_option",
+        "ts": time.time(),
+    }
+    assert router.risk_check(sig_bn) is None
+    assert router.execute(sig_bn) is not None
 
 
 
