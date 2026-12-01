@@ -49,6 +49,15 @@ _HISTORY_CACHE: dict[tuple, tuple[float, list[dict]]] = {}
 _HISTORY_CACHE_TTL = 45.0  # seconds (preserves 5000/day daily Fyers quota)
 _OPTION_CHAIN_CACHE: dict[tuple[str, int], tuple[float, dict]] = {}
 _OPTION_CHAIN_CACHE_TTL = 25.0  # seconds (preserves 5000/day daily Fyers quota)
+_STATUS_CACHE: tuple[float, tuple[bool, str]] | None = None
+_STATUS_CACHE_OK_TTL = 30.0
+_STATUS_CACHE_ERR_TTL = 45.0
+
+# Fyers REST error codes meaning the session token must be discarded/re-issued,
+# and codes indicating IP/API rate-limiting that need a cool-off window.
+_FYERS_EXPIRED_CODES = (-8, -15, -16, -17, -99)
+_FYERS_RATE_LIMIT_CODES = (1015, 429)
+_RATE_LIMIT_UNTIL = 0.0
 
 
 def _quotes_from_yfinance(symbols: list[str]) -> list[dict]:
@@ -150,18 +159,101 @@ def exchange_token(auth_code: str, redirect_uri: str = FYERS_REDIRECT_URI) -> di
 
     data = {
         "access_token": token,
+        "refresh_token": resp.get("refresh_token", ""),
         "date": today,
         "created_at": datetime.now(IST).isoformat(),
         "profile": profile,
     }
     FYERS_TOKEN_PATH.parent.mkdir(parents=True, exist_ok=True)
     FYERS_TOKEN_PATH.write_text(json.dumps(data, indent=2))
+    global _STATUS_CACHE, _RATE_LIMIT_UNTIL
+    _STATUS_CACHE = None
+    _RATE_LIMIT_UNTIL = 0.0
     return data
 
 
 _AUTO_LOGIN_LOCK = threading.Lock()
 _AUTO_LOGIN_LAST_ATTEMPT = 0.0
-_AUTO_LOGIN_COOLDOWN = 60.0
+_AUTO_LOGIN_COOLDOWN = 90.0
+_AUTO_LOGIN_429_UNTIL = 0.0
+_AUTO_LOGIN_429_BACKOFF = 600.0
+
+
+def _decode_jwt_exp(token: str) -> float | None:
+    """Extract JWT `exp` epoch seconds without verifying signature."""
+    import base64
+    raw = str(token or "").strip()
+    if ":" in raw:
+        raw = raw.split(":", 1)[1]
+    parts = raw.split(".")
+    if len(parts) < 2:
+        return None
+    try:
+        payload_b64 = parts[1] + ("=" * (-len(parts[1]) % 4))
+        payload = json.loads(base64.urlsafe_b64decode(payload_b64))
+        exp = payload.get("exp")
+        return float(exp) if exp is not None else None
+    except Exception:
+        return None
+
+
+def _is_token_expired(
+    token: str,
+    created_at: str | None = None,
+    now_ts: float | None = None,
+    leeway_secs: int = 120,
+) -> bool:
+    """Return True when a Fyers token has reached its JWT exp or the 06:00 IST daily reset."""
+    now_epoch = time.time() if now_ts is None else float(now_ts)
+    exp = _decode_jwt_exp(token)
+    if exp is not None and now_epoch >= (exp - leeway_secs):
+        return True
+
+    # Fyers invalidates all prior tokens daily at 06:00 AM IST even if generated at 05:00 IST.
+    if created_at:
+        try:
+            created_dt = datetime.fromisoformat(str(created_at))
+            if created_dt.tzinfo is None:
+                created_dt = created_dt.replace(tzinfo=IST)
+            else:
+                created_dt = created_dt.astimezone(IST)
+            now_ist = datetime.fromtimestamp(now_epoch, tz=IST)
+            cutoff_today = now_ist.replace(hour=6, minute=0, second=0, microsecond=0)
+            if now_ist >= cutoff_today and created_dt < cutoff_today:
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def _invalidate_token_file() -> None:
+    """Clear stale cached token & status so expired sessions trigger clean refresh."""
+    global _STATUS_CACHE
+    _STATUS_CACHE = None
+    try:
+        if FYERS_TOKEN_PATH.exists():
+            FYERS_TOKEN_PATH.unlink()
+    except Exception:
+        pass
+    inst = FyersStreamManager._instance
+    if inst is not None:
+        inst._active_token = None
+
+
+def _parse_fyers_json(resp, step: str) -> dict:
+    """Safely decode JSON from Fyers auth endpoints, surfacing HTTP 429 cleanly."""
+    global _AUTO_LOGIN_429_UNTIL
+    if getattr(resp, "status_code", 200) == 429:
+        _AUTO_LOGIN_429_UNTIL = time.time() + _AUTO_LOGIN_429_BACKOFF
+        raise FyersError(f"{step} rate-limited (HTTP 429) — backing off 10m")
+    try:
+        return resp.json()
+    except Exception as exc:
+        body_snip = (getattr(resp, "text", "") or "")[:80].replace("\n", " ")
+        if "<!doctype" in body_snip.lower() or "<html" in body_snip.lower():
+            _AUTO_LOGIN_429_UNTIL = time.time() + _AUTO_LOGIN_429_BACKOFF
+            raise FyersError(f"{step} returned HTML (HTTP {resp.status_code}) — backing off 10m") from exc
+        raise FyersError(f"{step} returned invalid JSON (HTTP {resp.status_code}): {exc}") from exc
 
 
 def _read_token_file() -> tuple[str | None, dict | None]:
@@ -173,6 +265,9 @@ def _read_token_file() -> tuple[str | None, dict | None]:
         token = data.get("access_token")
         today = datetime.now(IST).strftime("%Y-%m-%d")
         if token and data.get("date") == today:
+            if _is_token_expired(token, data.get("created_at")):
+                _invalidate_token_file()
+                return None, None
             return token, data.get("profile") or {}
     except Exception:
         pass
@@ -181,7 +276,7 @@ def _read_token_file() -> tuple[str | None, dict | None]:
 
 def auto_login_totp(force: bool = False) -> dict | None:
     """Headless Fyers API v3 login using Client ID, PIN, and TOTP secret key."""
-    global _AUTO_LOGIN_LAST_ATTEMPT
+    global _AUTO_LOGIN_LAST_ATTEMPT, _AUTO_LOGIN_429_UNTIL
     fy_id = os.getenv("FYERS_FY_ID", FYERS_FY_ID).strip()
     pin = os.getenv("FYERS_PIN", FYERS_PIN).strip()
     totp_key = os.getenv("FYERS_TOTP_KEY", FYERS_TOTP_KEY).strip()
@@ -189,12 +284,15 @@ def auto_login_totp(force: bool = False) -> dict | None:
         return None
 
     with _AUTO_LOGIN_LOCK:
+        now_epoch = time.time()
         if not force:
             existing, prof = _read_token_file()
             if existing:
                 return {"access_token": existing, "profile": prof or {}}
             if (time.monotonic() - _AUTO_LOGIN_LAST_ATTEMPT) < _AUTO_LOGIN_COOLDOWN:
                 return None
+        if now_epoch < _AUTO_LOGIN_429_UNTIL:
+            return None
 
         _AUTO_LOGIN_LAST_ATTEMPT = time.monotonic()
         try:
@@ -209,7 +307,7 @@ def auto_login_totp(force: bool = False) -> dict | None:
                 json={"fy_id": base64.b64encode(fy_id.encode()).decode(), "app_id": "2"},
                 timeout=TIMEOUT,
             )
-            d1 = r1.json()
+            d1 = _parse_fyers_json(r1, "send_login_otp_v2")
             if d1.get("s") != "ok" or "request_key" not in d1:
                 raise FyersError(f"send_login_otp_v2 failed: {d1}")
 
@@ -220,7 +318,7 @@ def auto_login_totp(force: bool = False) -> dict | None:
                 json={"request_key": d1["request_key"], "otp": otp},
                 timeout=TIMEOUT,
             )
-            d2 = r2.json()
+            d2 = _parse_fyers_json(r2, "verify_otp")
             if d2.get("s") != "ok" or "request_key" not in d2:
                 raise FyersError(f"verify_otp failed: {d2}")
 
@@ -234,7 +332,7 @@ def auto_login_totp(force: bool = False) -> dict | None:
                 },
                 timeout=TIMEOUT,
             )
-            d3 = r3.json()
+            d3 = _parse_fyers_json(r3, "verify_pin_v2")
             bearer = (d3.get("data") or {}).get("access_token")
             if d3.get("s") != "ok" or not bearer:
                 raise FyersError(f"verify_pin_v2 failed: {d3}")
@@ -258,7 +356,7 @@ def auto_login_totp(force: bool = False) -> dict | None:
                 },
                 timeout=TIMEOUT,
             )
-            d4 = r4.json()
+            d4 = _parse_fyers_json(r4, "api/v3/token")
             redirect_url = d4.get("Url", "")
             auth_code = urllib.parse.parse_qs(urllib.parse.urlparse(redirect_url).query).get("auth_code", [None])[0]
             if not auth_code:
@@ -267,6 +365,7 @@ def auto_login_totp(force: bool = False) -> dict | None:
             # 5. Exchange auth_code for daily access_token & persist
             data = exchange_token(auth_code)
             _AUTO_LOGIN_LAST_ATTEMPT = 0.0
+            _AUTO_LOGIN_429_UNTIL = 0.0
             print(f"[Fyers] Auto-login via TOTP succeeded for {fy_id} ({datetime.now(IST).strftime('%Y-%m-%d %H:%M:%S IST')}).", flush=True)
             return data
         except Exception as exc:
@@ -274,13 +373,37 @@ def auto_login_totp(force: bool = False) -> dict | None:
             return None
 
 
+def _handle_fyers_api_error(res: Any) -> bool:
+    """Invalidate stale token on -16/-15/-8/-17/-99 or apply backoff on 1015 rate limit.
+
+    Returns True only when a fresh token was successfully re-issued via TOTP.
+    """
+    global _RATE_LIMIT_UNTIL, _STATUS_CACHE
+    if not isinstance(res, dict):
+        return False
+    code = res.get("code")
+    if code in _FYERS_RATE_LIMIT_CODES:
+        _RATE_LIMIT_UNTIL = time.time() + 180.0
+        _STATUS_CACHE = None
+        return False
+    if code in _FYERS_EXPIRED_CODES:
+        _invalidate_token_file()
+        return bool(auto_login_totp(force=True))
+    return False
+
+
 def load_token(auto_refresh: bool = True) -> tuple[str | None, dict | None]:
     """Load cached token if valid for today, auto-logging in via TOTP when expired."""
     token, prof = _read_token_file()
     if token:
         return token, prof
-    if auto_refresh and auto_login_totp():
-        return _read_token_file()
+    if auto_refresh:
+        # Never waste TOTP logins in the 00:00-06:05 IST window; those tokens expire at 06:00 IST.
+        now_ist = datetime.now(IST)
+        if now_ist.hour < 6 or (now_ist.hour == 6 and now_ist.minute < 5):
+            return None, None
+        if auto_login_totp():
+            return _read_token_file()
     return None, None
 
 _LIVE_STREAM_LTP: dict[str, tuple[float, float]] = {}
@@ -495,8 +618,23 @@ class FyersClient:
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise FyersError(f"cannot reach the Fyers server at {self.base} ({exc})") from exc
 
+    def _call_with_token_retry(self, fn):
+        """Invoke a Fyers SDK call, honoring rate-limit backoff and retrying once on refreshed token."""
+        if time.time() < _RATE_LIMIT_UNTIL:
+            return {"s": "error", "code": 1015, "message": "Fyers rate-limit cooldown active"}
+        model = self._get_direct_model()
+        if model is None:
+            return None
+        res = fn(model)
+        if _handle_fyers_api_error(res):
+            model = self._get_direct_model()
+            if model is not None:
+                res = fn(model)
+        return res
+
     def status(self) -> tuple[bool, str]:
         """(connected, human-readable reason)."""
+        global _STATUS_CACHE
         # 0. If a custom base was explicitly specified, check it
         if self.base != DEFAULT_BASE:
             try:
@@ -512,6 +650,13 @@ class FyersClient:
             except Exception as exc:
                 return False, f"cannot reach the Fyers server at {self.base} ({exc})"
 
+        now = time.time()
+        if _STATUS_CACHE is not None:
+            ts, cached_res = _STATUS_CACHE
+            ttl = _STATUS_CACHE_OK_TTL if cached_res[0] else _STATUS_CACHE_ERR_TTL
+            if (now - ts) < ttl:
+                return cached_res
+
         # 1. Check direct token first. A token file on disk is not proof the
         #    session works, so the profile call has to come back clean before
         #    this reports live — claiming live on an unverified token hides a
@@ -520,35 +665,55 @@ class FyersClient:
         if token:
             model = self._get_direct_model()
             if model is None:
-                return False, ("Fyers token present but fyers_apiv3 is not "
-                               "installed — run: pip install fyers-apiv3")
+                res = (False, ("Fyers token present but fyers_apiv3 is not "
+                               "installed — run: pip install fyers-apiv3"))
+                _STATUS_CACHE = (now, res)
+                return res
             try:
-                p = model.get_profile()
+                p = self._call_with_token_retry(lambda m: m.get_profile())
             except Exception as exc:                    # noqa: BLE001
-                return False, (f"Fyers token could not be verified ({exc}) — "
-                               "re-authenticate")
-            if isinstance(p, dict) and (p.get("s") == "error"
-                                        or p.get("code") in (-8, -99, -17)):
-                if p.get("code") in (-8, -99, -17):
-                    return False, "Fyers token expired — please re-authenticate"
-                return False, (f"Fyers rejected the token: "
-                               f"{p.get('message') or p.get('code')} — re-authenticate")
-            name = (prof or {}).get("name") or "User"
-            return True, f"Fyers live ({name})"
+                res = (False, (f"Fyers token could not be verified ({exc}) — "
+                               "re-authenticate"))
+                _STATUS_CACHE = (now, res)
+                return res
+            if not isinstance(p, dict):
+                res = (False, "Fyers token expired — please re-authenticate")
+                _STATUS_CACHE = (now, res)
+                return res
+            if p.get("s") == "error" or p.get("code") in _FYERS_EXPIRED_CODES:
+                if p.get("code") in _FYERS_EXPIRED_CODES:
+                    res = (False, "Fyers token expired — please re-authenticate")
+                else:
+                    res = (False, (f"Fyers rejected the token: "
+                                   f"{p.get('message') or p.get('code')} — re-authenticate"))
+                _STATUS_CACHE = (now, res)
+                return res
+            # Re-read profile after any transparent token refresh
+            _, fresh_prof = _read_token_file()
+            name = ((fresh_prof or prof or {}).get("name")) or "User"
+            res = (True, f"Fyers live ({name})")
+            _STATUS_CACHE = (now, res)
+            return res
 
         # 2. Check local proxy server
         try:
             data = self._get("/api/fyers/status")
             if data.get("connected"):
                 prof = (data.get("profile") or {}).get("name") or "connected"
-                return True, f"Fyers live ({prof})"
+                res = (True, f"Fyers live ({prof})")
+                _STATUS_CACHE = (now, res)
+                return res
             if data.get("expired"):
-                return False, "Fyers token expired — please re-authenticate"
+                res = (False, "Fyers token expired — please re-authenticate")
+                _STATUS_CACHE = (now, res)
+                return res
         except Exception:
             pass
 
         auth_url = get_auth_link()
-        return False, f"Fyers not connected — click to connect: {auth_url}"
+        res = (False, f"Fyers not connected — click to connect: {auth_url}")
+        _STATUS_CACHE = (now, res)
+        return res
 
     def history(self, symbol: str, resolution: str = "5", days: int = 5) -> list[dict]:
         """Fetch historical candles with caching to protect daily API limits."""
@@ -559,47 +724,45 @@ class FyersClient:
             return cached[1]
 
         # 1. Direct model query
-        model = self._get_direct_model()
-        if model:
-            now = datetime.now(IST)
-            range_from = (now - pd.Timedelta(days=days)).strftime("%Y-%m-%d")
-            range_to = now.strftime("%Y-%m-%d")
-            req = {
-                "symbol": symbol,
-                "resolution": str(resolution),
-                "date_format": "1",
-                "range_from": range_from,
-                "range_to": range_to,
-                "cont_flag": "1",
-            }
-            try:
-                res = model.history(data=req)
-            except Exception as exc:                    # noqa: BLE001
-                # Transport failure is per-symbol, not fatal: raise FyersError
-                # so FyersFeed records it and falls back to yfinance for this
-                # name instead of the exception escaping the whole scan.
-                raise FyersError(f"Fyers history request failed ({exc})") from exc
-            if isinstance(res, dict) and res.get("s") == "ok":
-                candles = res.get("candles") or []
-                # Fyers candles format: [timestamp, open, high, low, close, volume]
-                out = []
-                for c in candles:
-                    if len(c) >= 6:
-                        out.append({
-                            "timestamp": c[0],
-                            "open": c[1],
-                            "high": c[2],
-                            "low": c[3],
-                            "close": c[4],
-                            "volume": c[5],
-                        })
-                _HISTORY_CACHE[cache_key] = (now_ts, out)
-                return out
-            elif isinstance(res, dict) and res.get("s") == "error":
-                raise FyersError(res.get("message") or "Fyers history error")
+        now = datetime.now(IST)
+        range_from = (now - pd.Timedelta(days=days)).strftime("%Y-%m-%d")
+        range_to = now.strftime("%Y-%m-%d")
+        req = {
+            "symbol": symbol,
+            "resolution": str(resolution),
+            "date_format": "1",
+            "range_from": range_from,
+            "range_to": range_to,
+            "cont_flag": "1",
+        }
+        try:
+            res = self._call_with_token_retry(lambda m: m.history(data=req))
+        except Exception as exc:                    # noqa: BLE001
+            # Transport failure is per-symbol, not fatal: raise FyersError
+            # so FyersFeed records it and falls back to yfinance for this
+            # name instead of the exception escaping the whole scan.
+            raise FyersError(f"Fyers history request failed ({exc})") from exc
+        if isinstance(res, dict) and res.get("s") == "ok":
+            candles = res.get("candles") or []
+            # Fyers candles format: [timestamp, open, high, low, close, volume]
+            out = []
+            for c in candles:
+                if len(c) >= 6:
+                    out.append({
+                        "timestamp": c[0],
+                        "open": c[1],
+                        "high": c[2],
+                        "low": c[3],
+                        "close": c[4],
+                        "volume": c[5],
+                    })
+            _HISTORY_CACHE[cache_key] = (now_ts, out)
+            return out
+        elif isinstance(res, dict) and res.get("s") == "error":
+            raise FyersError(res.get("message") or "Fyers history error")
 
         # 2. Fallback to HTTP proxy only if not already talking to our own local server
-        if not model and "localhost:3001" not in self.base and "127.0.0.1:3001" not in self.base:
+        if res is None and "localhost:3001" not in self.base and "127.0.0.1:3001" not in self.base:
             try:
                 data = self._get("/api/fyers/history",
                                  {"symbol": symbol, "resolution": resolution, "days": days})
@@ -641,12 +804,11 @@ class FyersClient:
             _QUOTES_CACHE[sym_str] = (now, stream_quotes)
             return stream_quotes
 
-        # 1. Direct model query
-        model = self._get_direct_model()
-        if model and missing:
+        # 1. Direct model query (with expired-token auto-refresh & rate-limit guard)
+        if missing:
             missing_sym_str = ",".join(sorted(set(missing)))
             try:
-                res = model.quotes({"symbols": missing_sym_str})
+                res = self._call_with_token_retry(lambda m: m.quotes({"symbols": missing_sym_str}))
                 if isinstance(res, dict) and res.get("s") == "ok" and "d" in res and res["d"]:
                     combined = stream_quotes + res["d"]
                     _QUOTES_CACHE[sym_str] = (now, combined)
@@ -682,15 +844,15 @@ class FyersClient:
         cached = _OPTION_CHAIN_CACHE.get(cache_key)
         if cached and (now - cached[0]) < _OPTION_CHAIN_CACHE_TTL:
             return cached[1]
-        model = self._get_direct_model()
-        if model:
-            try:
-                res = model.optionchain(data={"symbol": symbol, "strikecount": strikecount})
-                if isinstance(res, dict) and res.get("s") == "ok" and "data" in res:
-                    _OPTION_CHAIN_CACHE[cache_key] = (now, res["data"])
-                    return res["data"]
-            except Exception:
-                pass
+        try:
+            res = self._call_with_token_retry(
+                lambda m: m.optionchain(data={"symbol": symbol, "strikecount": strikecount})
+            )
+            if isinstance(res, dict) and res.get("s") == "ok" and "data" in res:
+                _OPTION_CHAIN_CACHE[cache_key] = (now, res["data"])
+                return res["data"]
+        except Exception:
+            pass
         return None
 
 
