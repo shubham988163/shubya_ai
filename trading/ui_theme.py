@@ -22,70 +22,68 @@ from __future__ import annotations
 
 CSS = r"""
 :root{
-  --bg:#04070f; --bg-2:#070b14; --card:#0b1220; --cell:#0e1728; --cell-2:#111c31;
-  --line:#1a2439; --line-2:#26344f;
-  --ink:#f1f5f9; --ink-2:#9fb0c7; --ink-3:#6b7c94;
-  --accent:#2f9fdb; --good:#34d399; --warn:#c98500; --bad:#e05a70;
-  --good-soft:rgba(52,211,153,.14); --bad-soft:rgba(224,90,112,.14);
-  --warn-soft:rgba(201,133,0,.16); --accent-soft:rgba(47,159,219,.14);
-  --track:#16233a; --link:#5cb3ea;
-  --up:#34d399; --down:#e05a70;
-  --shadow:0 1px 0 rgba(255,255,255,.03) inset, 0 10px 30px rgba(0,0,0,.45);
+  --bg:#0b0e12; --bg-2:#101419; --card:#13181e; --cell:#181e25; --cell-2:#202830;
+  --line:#272f38; --line-2:#35414c;
+  --ink:#e8edf1; --ink-2:#a6b0b9; --ink-3:#77838e;
+  --accent:#79a9b5; --good:#7cc6a1; --warn:#d4ad69; --bad:#d78083;
+  --good-soft:rgba(124,198,161,.12); --bad-soft:rgba(215,128,131,.12);
+  --warn-soft:rgba(212,173,105,.12); --accent-soft:rgba(121,169,181,.12);
+  --track:#252d35; --link:#9ac4ce;
+  --up:#7cc6a1; --down:#d78083;
+  --shadow:0 1px 2px rgba(0,0,0,.18);
   color-scheme:dark;
 }
 :root[data-theme="light"]{
-  --bg:#f4f6f9; --bg-2:#ffffff; --card:#ffffff; --cell:#f8fafc; --cell-2:#f1f5f9;
-  --line:#e2e8f0; --line-2:#cbd5e1;
-  --ink:#0b1220; --ink-2:#475569; --ink-3:#64748b;
-  --accent:#0369a1; --good:#15803d; --warn:#a06800; --bad:#9f1239;
-  --good-soft:rgba(21,128,61,.10); --bad-soft:rgba(159,18,57,.10);
-  --warn-soft:rgba(160,104,0,.10); --accent-soft:rgba(3,105,161,.10);
-  --track:#e2e8f0; --link:#1f66c0;
-  --up:#15803d; --down:#9f1239;
-  --shadow:0 1px 2px rgba(15,23,42,.06);
+  --bg:#f3f5f6; --bg-2:#fbfcfc; --card:#ffffff; --cell:#f6f8f8; --cell-2:#edf1f2;
+  --line:#e1e6e8; --line-2:#cbd4d8;
+  --ink:#172126; --ink-2:#526169; --ink-3:#74828a;
+  --accent:#356e7b; --good:#287c57; --warn:#8e6722; --bad:#a34f55;
+  --good-soft:rgba(40,124,87,.09); --bad-soft:rgba(163,79,85,.09);
+  --warn-soft:rgba(142,103,34,.09); --accent-soft:rgba(53,110,123,.09);
+  --track:#e7ecee; --link:#285f6b;
+  --up:#287c57; --down:#a34f55;
+  --shadow:0 1px 3px rgba(23,33,38,.045);
   color-scheme:light;
 }
 *{box-sizing:border-box}
 a{color:var(--link)}
 body{margin:0;background:var(--bg);color:var(--ink);
-  font:13px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+  font:13px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
   -webkit-font-smoothing:antialiased}
 /* A faint grid gives the console depth without competing with the data. */
-body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
-  background-image:linear-gradient(rgba(148,163,184,.022) 1px,transparent 1px),
-    linear-gradient(90deg,rgba(148,163,184,.022) 1px,transparent 1px);
-  background-size:44px 44px;
-  mask-image:radial-gradient(ellipse 90% 70% at 50% 0%,#000 20%,transparent 100%)}
-:root[data-theme="light"] body::before{display:none}
+body::before{display:none}
 .mono{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
   font-variant-numeric:tabular-nums}
-.wrap{position:relative;z-index:1;max-width:1400px;margin:0 auto;padding:0 18px 56px}
+.wrap{position:relative;z-index:1;max-width:1480px;margin:0 auto;padding:0 28px 64px}
 .muted{color:var(--ink-3)}
 .up{color:var(--up)} .down{color:var(--down)}
 .scroll{overflow-x:auto}
 
 /* ---------- top bar ---------- */
-.top{position:sticky;top:0;z-index:50;margin:0 -18px;padding:8px 18px;
-  background:color-mix(in srgb,var(--bg-2) 95%,transparent);
-  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+.top{position:sticky;top:0;z-index:50;margin:0 -28px;padding:13px 28px 0;
+  background:color-mix(in srgb,var(--bg-2) 97%,transparent);
+  backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
   border-bottom:1px solid var(--line);
   display:flex;flex-direction:column;gap:8px}
 .top-bar{display:flex;align-items:center;justify-content:space-between;width:100%;gap:10px}
 .brand{display:flex;align-items:center;gap:10px;min-width:0;flex-shrink:0}
-.mark{width:26px;height:26px;border-radius:7px;flex:none;display:grid;place-items:center;
-  background:linear-gradient(145deg,var(--accent),#6366f1);color:#04070f;
+.mark{width:30px;height:30px;border-radius:8px;flex:none;display:grid;place-items:center;
+  background:var(--accent);color:#0b0e12;
   font-weight:800;font-size:11px;letter-spacing:-.5px}
 .brand-text h1{margin:0;font-size:13px;font-weight:700;letter-spacing:.08em;
   text-transform:uppercase;white-space:nowrap}
+.brand-name{font-size:14px;font-weight:750;letter-spacing:.055em;color:var(--ink)}
 .brand-text .win{color:var(--ink-3);font-size:10.5px;letter-spacing:.04em}
 .top-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}
-.nav{display:flex;align-items:center;border:1px solid var(--line);border-radius:8px;overflow:hidden;
-  background:var(--cell);width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;white-space:nowrap}
+.nav{display:flex;align-items:center;gap:5px;border:0;border-radius:0;overflow:hidden;
+  background:transparent;width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;white-space:nowrap;
+  padding:12px 0 0;margin-top:11px;border-top:1px solid var(--line)}
 .nav::-webkit-scrollbar{display:none}
-.nav a{padding:6px 12px;font-size:11px;font-weight:600;letter-spacing:.06em;
-  text-transform:uppercase;color:var(--ink-3);text-decoration:none;white-space:nowrap;flex-shrink:0}
-.nav a+a{border-left:1px solid var(--line)}
-.nav a[aria-current=page]{background:var(--accent-soft);color:var(--accent)}
+.nav a{padding:7px 11px;font-size:12px;font-weight:550;letter-spacing:0;
+  text-transform:none;color:var(--ink-2);text-decoration:none;white-space:nowrap;flex-shrink:0;border-radius:7px}
+.nav a+a{border-left:0}
+.nav a:hover{background:var(--cell);color:var(--ink)}
+.nav a[aria-current=page]{background:var(--cell-2);color:var(--ink)}
 .live{display:inline-flex;align-items:center;gap:7px;font-size:11px;color:var(--ink-2);
   letter-spacing:.06em;text-transform:uppercase;white-space:nowrap}
 .led{width:7px;height:7px;border-radius:50%;background:var(--good);flex:none}
@@ -118,21 +116,21 @@ select.btn{text-transform:none;letter-spacing:0;font-weight:500}
   letter-spacing:.05em;text-transform:uppercase;cursor:pointer}
 
 /* ---------- surfaces ---------- */
-section{margin-top:14px}
-.panel{background:var(--card);border:1px solid var(--line);border-radius:11px;
+section{margin-top:18px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:10px;
   box-shadow:var(--shadow);overflow:hidden}
-.panel > h2{margin:0;padding:9px 13px;font-size:10px;letter-spacing:.11em;
-  text-transform:uppercase;color:var(--ink-3);border-bottom:1px solid var(--line);
+.panel > h2{margin:0;padding:12px 16px;font-size:11px;letter-spacing:.035em;
+  text-transform:none;color:var(--ink-2);border-bottom:1px solid var(--line);
   background:var(--cell);font-weight:600;display:flex;align-items:center;gap:8px}
 .panel > h2 .sub{color:var(--ink-3);font-weight:400;letter-spacing:.03em;
   text-transform:none;font-size:11px}
 .panel .body{padding:12px 13px}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
   gap:10px;margin-top:14px}
-.kpi{background:var(--card);border:1px solid var(--line);border-radius:11px;
-  padding:11px 13px;box-shadow:var(--shadow)}
-.kpi .k{font-size:10px;letter-spacing:.10em;text-transform:uppercase;color:var(--ink-3)}
-.kpi .v{font-size:22px;font-weight:650;margin-top:3px;letter-spacing:-.01em}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:9px;
+  padding:15px 16px;box-shadow:none}
+.kpi .k{font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
+.kpi .v{font-size:23px;font-weight:620;margin-top:5px;letter-spacing:-.025em}
 .kpi .v.hero{font-size:40px;line-height:1.05;font-weight:700}
 .kpi .f{font-size:11px;color:var(--ink-3);margin-top:3px}
 
@@ -293,6 +291,67 @@ tbody tr:hover td{background:var(--cell)}
   .kpi .v,.kpi-value{font-size:16px !important}
   .kpi .v.hero{font-size:21px !important}
 }
+
+/* Desktop app shell: fixed navigation rail with a fluid work area. */
+@media (min-width:900px){
+  .wrap{max-width:none;margin:0 20px 0 248px;padding:22px 18px 64px 0}
+  .top{position:fixed;inset:0 auto 0 0;width:236px;height:100vh;margin:0;padding:22px 14px 18px;
+    background:var(--bg-2);border-right:1px solid var(--line);border-bottom:0;
+    display:flex;flex-direction:column;align-items:stretch;gap:22px;overflow-y:auto;overflow-x:hidden}
+  .top-bar{display:flex;flex-direction:column;align-items:stretch;gap:18px}
+  .brand{width:100%;padding:0 4px}
+  .brand > a{width:100%;gap:10px !important}
+  .brand-text{min-width:0}
+  .brand-text .win{display:block;font-size:10px;white-space:nowrap}
+  .top-actions{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:7px}
+  .top-clock{order:0;justify-content:center;padding:8px 7px !important;font-size:10px !important}
+  .top-actions > .btn,.top-actions > a.btn,.top-actions > select.btn{width:100%;justify-content:flex-start;min-height:34px}
+  .top-actions #dateSel{order:1}
+  .top-actions #btnAlertToggle{order:2}
+  .top-actions #deltaPill{order:3}
+  .top-actions #fyersPill{order:4}
+  .top-actions #theme{order:5}
+  .nav{display:flex;flex-direction:column;align-items:stretch;gap:4px;width:100%;margin:0;padding:16px 0 0;
+    border-top:1px solid var(--line);overflow:visible;white-space:normal}
+  .nav::before{content:"WORKSPACE";padding:0 10px 7px;color:var(--ink-3);font-size:10px;
+    font-weight:650;letter-spacing:.09em}
+  .nav a{display:flex;align-items:center;gap:10px;position:relative;width:100%;padding:10px 11px;
+    font-size:12.5px;color:var(--ink-2);border-radius:7px}
+  .nav a::before{content:"";width:6px;height:6px;border:1px solid var(--ink-3);border-radius:2px;flex:none}
+  .nav a:hover{background:var(--cell);color:var(--ink)}
+  .nav a[aria-current=page]{background:var(--cell);color:var(--ink);font-weight:650}
+  .nav a[aria-current=page]::before{background:var(--accent);border-color:var(--accent)}
+  body.sidebar-layout{display:block !important;min-height:100vh;margin:0 !important;width:100% !important}
+  .page-main{box-sizing:border-box;width:auto;max-width:none;min-width:0;margin:0 20px 0 248px;padding:24px 18px 40px 0}
+}
+@media (max-width:899px){
+  .wrap{margin-left:auto;margin-right:auto}
+  .top{position:sticky;inset:auto;width:auto;height:auto;overflow:visible}
+  .nav{flex-direction:row;align-items:center;gap:5px}
+  body.sidebar-layout{display:block !important;margin:0 !important;width:100% !important}
+  body.sidebar-layout > header.top{position:sticky !important;inset:auto !important;top:0;
+    width:auto !important;height:auto;margin:0 !important}
+  body.sidebar-layout > main{width:auto !important;max-width:1600px !important;
+    margin:0 auto !important;padding:16px 20px 40px}
+  .page-main{width:auto;max-width:1600px;margin:0 auto;padding:16px 20px 40px}
+}
+@media (min-width:900px){
+  button.sidebar-toggle{position:fixed!important;top:12px!important;left:188px!important;z-index:1000!important;
+    display:grid!important;place-items:center;width:40px!important;height:40px!important;padding:0!important;
+    border:1px solid var(--line-2)!important;border-radius:9px!important;background:var(--cell-2)!important;
+    color:var(--ink)!important;font-size:20px!important;line-height:1!important;cursor:pointer!important}
+  .sidebar-toggle:hover{background:var(--cell-2)}
+  body.nav-collapsed .top{position:fixed!important;inset:0 auto auto 0!important;width:0!important;
+    min-width:0!important;height:0!important;margin:0!important;padding:0!important;
+    overflow:visible!important;border:0!important;gap:0!important}
+  body.nav-collapsed .top > :not(.sidebar-toggle){display:none!important}
+  body.nav-collapsed button.sidebar-toggle{left:12px!important}
+  body.nav-collapsed .wrap{max-width:none!important;margin:0!important;
+    padding:58px 18px 48px!important}
+  body.nav-collapsed main{box-sizing:border-box;width:100%!important;max-width:none!important;
+    margin:0!important;padding:58px 18px 40px!important}
+}
+@media (max-width:899px){.sidebar-toggle{display:none!important}}
 """
 
 
@@ -301,20 +360,16 @@ def topbar(title: str, active: str, right: str = "", subtitle_id: str = "win") -
     def cur(name: str) -> str:
         return ' aria-current="page"' if name == active else ""
     return f"""  <header class="top">
+    <button type="button" class="sidebar-toggle" id="sidebarToggle" aria-label="Minimize navigation"
+      aria-expanded="true" title="Minimize navigation"
+      onclick="var c=document.body.classList.toggle('nav-collapsed');this.textContent=c?'›':'☰';this.setAttribute('aria-label',c?'Expand navigation':'Minimize navigation');this.setAttribute('aria-expanded',String(!c));this.title=c?'Expand navigation':'Minimize navigation';try{{localStorage.setItem('sidebar-collapsed',c?'1':'0')}}catch(e){{}}">☰</button>
     <div class="top-bar">
       <div class="brand">
         <a href="/" style="text-decoration:none;display:flex;align-items:center;gap:11px">
-          <div class="mark" style="width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,#06b6d4 0%,#2563eb 50%,#7c3aed 100%);padding:2px;box-shadow:0 0 16px rgba(6,182,212,0.45);display:flex;align-items:center;justify-content:center;flex-shrink:0">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-              <path d="M12 2L2 7L12 12L22 7L12 2Z" fill="#38bdf8"/>
-              <path d="M2 17L12 22L22 17" stroke="#34d399" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-              <path d="M2 12L12 17L22 12" stroke="#60a5fa" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-          </div>
+          <div class="mark" aria-hidden="true">S</div>
           <div class="brand-text">
             <div style="display:flex;align-items:center;gap:6px">
-              <span style="font-size:14.5px;font-weight:900;letter-spacing:0.04em;background:linear-gradient(90deg,#f8fafc,#38bdf8);-webkit-background-clip:text;-webkit-text-fill-color:transparent">SHUBYA AI</span>
-              <span class="badge sm" style="font-size:8.5px;padding:1px 6px;background:rgba(6,182,212,0.12);border-color:rgba(6,182,212,0.35);color:#38bdf8;font-weight:800;letter-spacing:.08em">PRO v2.5</span>
+              <span class="brand-name">SHUBYA AI</span>
             </div>
             <div style="font-size:10.5px;color:var(--ink-3);display:flex;align-items:center;gap:6px;margin-top:1px">
               <span style="color:var(--ink-2);font-weight:600">{title}</span>
@@ -343,12 +398,12 @@ def topbar(title: str, active: str, right: str = "", subtitle_id: str = "win") -
       </div>
     </div>
     <nav class="nav">
-      <a href="/"{cur("dashboard")} style="display:flex;align-items:center;gap:6px">📊 <span class="nav-lbl">Main Terminal</span></a>
-      <a href="/charts"{cur("charts")} style="color:#38bdf8;font-weight:700;display:flex;align-items:center;gap:6px">📈 <span class="nav-lbl">TradingView Charts</span><span class="nav-sub hide-mobile"> (NSE)</span></a>
-      <a href="/forex"{cur("forex")} style="color:#f59e0b;font-weight:700;display:flex;align-items:center;gap:6px">🌐 <span class="nav-lbl">24/7 Forex &amp; Crypto</span><span class="nav-sub hide-mobile"> (Delta)</span></a>
-      <a href="/target"{cur("target")} style="color:#10b981;font-weight:700;display:flex;align-items:center;gap:6px">🎯 <span class="nav-lbl">Milestone Roadmap</span></a>
-      <a href="/#agents-desk" style="border-left:1px solid var(--line);color:var(--accent);font-weight:700;display:flex;align-items:center;gap:6px">🤖 <span class="nav-lbl">4-Agent AI Council</span></a>
-      <a href="/fno"{cur("scanner")} style="display:flex;align-items:center;gap:6px">⚡ <span class="nav-lbl">Options Scanner</span></a>
+      <a href="/"{cur("dashboard")}>Overview</a>
+      <a href="/charts"{cur("charts")}>Charts</a>
+      <a href="/forex"{cur("forex")}>Forex &amp; Crypto</a>
+      <a href="/target"{cur("target")}>Goals</a>
+      <a href="/#agents-desk">AI Council</a>
+      <a href="/fno"{cur("scanner")}>Options</a>
     </nav>
   </header>"""
 
@@ -789,6 +844,20 @@ window.ScannerAlerts = (function(){
 })();
 
 (function(){
+  const sidebarButton=document.getElementById("sidebarToggle");
+  if(sidebarButton){
+    const setCollapsed=(collapsed)=>{
+      document.body.classList.toggle("nav-collapsed",collapsed);
+      sidebarButton.textContent=collapsed?"›":"☰";
+      sidebarButton.setAttribute("aria-label",collapsed?"Expand navigation":"Minimize navigation");
+      sidebarButton.setAttribute("aria-expanded",String(!collapsed));
+      sidebarButton.title=collapsed?"Expand navigation":"Minimize navigation";
+      try{localStorage.setItem("sidebar-collapsed",collapsed?"1":"0");}catch(e){}
+    };
+    let isCollapsed=false;
+    try{isCollapsed=localStorage.getItem("sidebar-collapsed")==="1";}catch(e){}
+    setCollapsed(isCollapsed);
+  }
   const btn=document.getElementById("theme");
   if(btn) btn.addEventListener("click", ()=>{
     let t="dark"; try{ t=localStorage.getItem("fno-theme")||"dark"; }catch(e){}

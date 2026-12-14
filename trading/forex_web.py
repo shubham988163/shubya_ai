@@ -109,10 +109,10 @@ __THEME__
 }
 </style>
 </head>
-<body>
+<body class="sidebar-layout">
 __TOPBAR__
 
-<main style="max-width:1440px;margin:0 auto;padding:16px">
+<main class="page-main">
 
   <!-- Status & Mode Bar -->
   <div class="status-box">

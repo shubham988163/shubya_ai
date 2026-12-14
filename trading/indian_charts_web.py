@@ -442,13 +442,21 @@ __THEME__
   .tf-btn-group button{flex:1;text-align:center;padding:6px 4px}
   .council-modal{max-width:98%;max-height:95vh;padding:12px}
 }
+main.chart-page-main{min-width:0}
+@media (max-width:899px){
+  main.chart-page-main{width:auto !important;max-width:1600px !important;
+    margin:0 auto !important;padding:16px 20px 40px !important}
+}
+@media (max-width:768px){
+  main.chart-page-main{padding:10px 10px 40px !important}
+}
 </style>
 <script src="/static/lightweight-charts.js"></script>
 </head>
-<body>
+<body class="sidebar-layout">
 __TOPBAR__
 
-<main style="max-width:1600px;margin:0 auto;padding:16px 20px 40px">
+<main class="chart-page-main page-main">
 
   <!-- Live Market Ticker Row -->
   <div style="background:var(--cell);border:1px solid var(--line);border-radius:10px;padding:9px 14px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px">

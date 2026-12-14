@@ -1397,6 +1397,44 @@ pre.report{white-space:pre-wrap;font:12.5px/1.6 ui-sans-serif,system-ui,sans-ser
 .chart-container{height:300px;margin:12px 0;border-radius:8px;
   background:var(--cell);border:1px solid var(--line);padding:12px}
 
+/* Quiet, information-first dashboard treatment. */
+.top .brand-text h1{font-size:14px;letter-spacing:.01em;text-transform:none}
+.top .brand-text > a{gap:9px !important}
+.top-actions{gap:8px}
+.top-clock{box-shadow:none !important;background:transparent !important;border-color:var(--line) !important}
+.top-clock span{color:var(--ink-2) !important;box-shadow:none !important}
+.top-clock .led{background:var(--good) !important;box-shadow:none !important}
+.btn,.seg,select.btn{border-radius:7px;box-shadow:none !important}
+.btn.go,.btn:hover{transform:none;box-shadow:none !important}
+section{margin-top:18px}
+.panel,.card,.kpi,.kpi-tile{box-shadow:none !important}
+.panel > h2{font-size:12px;letter-spacing:0;text-transform:none}
+.kpi-tile::before{background:var(--line-2)}
+.kpi-label{letter-spacing:.045em}
+#liveTickerPanel,#forex-crypto-desk,#agents-desk{border-color:var(--line) !important;box-shadow:none !important}
+#liveTickerPanel > div:first-child,#forex-crypto-desk > div:first-child{background:var(--cell) !important}
+#forex-crypto-desk > div:first-child h2{font-size:13px !important;letter-spacing:.01em !important;text-transform:none !important}
+#forex-crypto-desk > div:first-child > div:first-child > div:first-child{background:var(--cell-2) !important;box-shadow:none !important}
+#forex-crypto-desk > div:first-child > div:last-child .btn,
+#forex-crypto-desk > div:first-child > div:last-child .badge{box-shadow:none !important}
+#forex-crypto-desk [style*="linear-gradient"],#forex-crypto-desk [style*="box-shadow:0 0 "]{box-shadow:none !important}
+#forex-crypto-desk [style*="rgba(245,158,11"],#forex-crypto-desk [style*="#f59e0b"]{border-color:var(--line) !important;color:var(--ink-2) !important}
+#buynow{background:var(--card) !important}
+.bn-action-btn{box-shadow:none !important;transition:background .15s,border-color .15s}
+.bn-action-btn:hover{transform:none;box-shadow:none !important}
+.agent-card{box-shadow:none !important;transition:border-color .15s}
+.agent-card:hover{transform:none;box-shadow:none !important;border-color:var(--line-2)}
+table{font-variant-numeric:tabular-nums}
+th{letter-spacing:.055em}
+.chart-container{border-radius:9px}
+@media (min-width:1100px){.wrap{padding-left:0;padding-right:36px}}
+@media (max-width:768px){
+  .wrap{padding-left:12px;padding-right:12px}
+  .top{margin:0 -12px;padding:10px 12px 0}
+  .nav{padding-top:8px;margin-top:8px}
+  .nav a{padding:7px 9px}
+}
+
 /* Theme Toggle */
 .theme-toggle{position:fixed;bottom:20px;right:20px;width:44px;height:44px;
   border-radius:50%;background:var(--accent);border:none;color:#fff;font-size:18px;
